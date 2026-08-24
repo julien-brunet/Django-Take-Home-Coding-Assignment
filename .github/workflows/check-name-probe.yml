@@ -1,0 +1,81 @@
+# Blacksmith trial probe -- issue #654.
+#
+# NOT A LIVE WORKFLOW. This file lives under docs/research/ on purpose:
+#   - .github/workflows/ is inside the Blast Radius (ADR 0013), and
+#   - a file there would actually execute.
+#
+# Copy it to .github/workflows/ in a SCRATCH repo only. Never in
+# JBKM-inc/sports-betting until #651 is decided.
+#
+# It answers three of #654's questions in one run:
+#
+#   Q3 (context names)  -- job names below deliberately mimic the shape of the ten
+#                          pinned contexts: parentheses, spaces, +, >=, a decimal.
+#                          Read them back with:
+#                            gh pr view <N> --repo <scratch> --json statusCheckRollup
+#                          and confirm each reported name is the job's `name:`
+#                          VERBATIM and UNPREFIXED (no "probe / " prefix).
+#
+#   Q2 (granularity)    -- `short` is engineered to finish in a few seconds. After it
+#                          runs, read the meter:
+#                            blacksmith jobs --since 1h
+#                            blacksmith usage --since 1h --breakdown-by workflow_job
+#                          Compare `runtime minutes` against `billing minutes` on that
+#                          one row. Equal-ish means sub-minute billing; 1.0 for a
+#                          5-second job means per-job round-up, i.e. GitHub's own rule.
+#
+#   Egress              -- the curl step prints the runner's public address. Expect one
+#                          of PhoenixNAP / Hetzner / Summit Hosting / Latitude.sh /
+#                          MacWeb, per the sub-processor list. Re-run once to see
+#                          whether it is stable.
+#
+# TWO MODES, and mode A needs no Blacksmith account at all:
+#
+#   A. NO-ACCOUNT PROOF (Q3 only). Leave `runs-on:` exactly as written below and do NOT
+#      install the Blacksmith App. No runner can claim the label, so the jobs sit
+#      `queued` forever -- and the contexts still appear in statusCheckRollup under
+#      their `name:`. That observes the name existing in the provable ABSENCE of a
+#      runner, which is the affirmative #648 and #653 both lacked.
+#      Cancel the run afterwards: gh run cancel <id> --repo <scratch>
+#
+#   B. REAL TRIAL (Q2 + Q3 + egress). Install the App on the scratch repo and keep the
+#      same labels. Everything runs for real.
+
+name: probe
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  short:
+    # Mode A: no runner will ever claim this -- that is the point.
+    # Mode B: this is the genuine 2vCPU x64 label.
+    name: Tests (Tier 1 unit)
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      # Deliberately trivial. The whole job should finish in a few seconds, which is
+      # what makes the rounding rule readable off a single row.
+      - name: do almost nothing
+        run: echo "done"
+
+  egress:
+    name: Coverage gate (>= 85%, Tiers 1-4)
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - name: report egress address
+        run: |
+          echo "--- egress ---"
+          curl -sS --max-time 20 https://api.ipify.org || true
+          echo
+          curl -sS --max-time 20 https://ifconfig.me/ip || true
+          echo
+          echo "--- reverse dns ---"
+          getent hosts "$(curl -sS --max-time 20 https://api.ipify.org)" || true
+      - name: can this address reach the venue
+        # Tier 4 talks to api.sx.bet. A bare-metal/colo ASN is the risk; see section 4
+        # of docs/research/blacksmith-trial-findings.md. Non-fatal on purpose -- this
+        # is an observation, not a gate.
+        run: |
+          curl -sS -o /dev/null -w "api.sx.bet -> HTTP %{http_code} in %{time_total}s\n" \
+            --max-time 20 https://api.sx.bet/ || echo "api.sx.bet unreachable from this runner"
